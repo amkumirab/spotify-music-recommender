@@ -152,6 +152,8 @@ a spreadsheet-friendly format.
    downloading. A notice marks pending profile changes until you build again.
 4. Use **Hide track** to remove a result and exclude it from future builds in
    this session. **Restore hidden tracks** makes those songs eligible again.
+   Use **Replace track** to swap only that slot without changing the length or
+   order of the rest of the playlist.
 5. Open **Sound profile** to compare average audio features with your seed tracks
    and inspect tempo and genre distribution.
 6. Enter a name and choose **Save playlist locally**. Reopen snapshots from
@@ -160,6 +162,13 @@ a spreadsheet-friendly format.
 Saved snapshots preserve the generated track order and the settings used at
 generation time. Reopening a snapshot does not change the current controls;
 building again uses the current profile. Each save creates a separate snapshot.
+
+Track replacement uses the settings from the original build, including its
+filters and artist cap. Pending control changes apply only after a new build.
+Tracks already swapped out will not return as replacements in the same draft.
+If there is no eligible alternative, the current track stays in place. Replacement is available
+for playlists built in the current session, not for reopened snapshots. It
+does not record feedback or edit a playlist in Spotify.
 
 The library is stored in `data/local/library.db` and excluded from Git. Back up
 that file to keep your playlists. This is a local, single-user application;

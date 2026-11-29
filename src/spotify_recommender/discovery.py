@@ -19,7 +19,7 @@ def parse_track_links(text: str) -> list[str]:
     return list(dict.fromkeys(matches))
 
 
-def _key(name: str, artists: str) -> tuple[str, str]:
+def recording_key(name: str, artists: str) -> tuple[str, str]:
     def normalize(value):
         return " ".join(unicodedata.normalize("NFKC", str(value)).casefold().split())
 
@@ -30,7 +30,8 @@ def match_library(likes: list[dict], catalog: pd.DataFrame) -> dict:
     by_id = catalog.set_index("track_id")
     versions: dict[tuple[str, str], list[str]] = {}
     for row in catalog[["track_id", "track_name", "artists"]].itertuples(index=False):
-        versions.setdefault(_key(row.track_name, row.artists), []).append(str(row.track_id))
+        key = recording_key(row.track_name, row.artists)
+        versions.setdefault(key, []).append(str(row.track_id))
     excluded = set()
     seeds = []
     matched = 0
@@ -39,11 +40,12 @@ def match_library(likes: list[dict], catalog: pd.DataFrame) -> dict:
         track_id = song["track_id"]
         excluded.add(track_id)
         excluded.add(song.get("original_id", track_id))
-        same_song = versions.get(_key(song.get("track_name", ""), song.get("artists", "")), [])
+        key = recording_key(song.get("track_name", ""), song.get("artists", ""))
+        same_song = versions.get(key, [])
         known_id = track_id if track_id in by_id.index else song.get("original_id", track_id)
         if known_id in by_id.index:
             row = by_id.loc[known_id]
-            same_song = versions.get(_key(row["track_name"], row["artists"]), [track_id])
+            same_song = versions.get(recording_key(row["track_name"], row["artists"]), [track_id])
             chosen = known_id
         else:
             chosen = same_song[0] if same_song else None

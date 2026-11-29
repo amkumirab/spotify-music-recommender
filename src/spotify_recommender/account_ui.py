@@ -87,6 +87,8 @@ def render_account(tracks: pd.DataFrame) -> None:
                     st.session_state.pop(key, None)
                 st.session_state.playlist = None
                 st.session_state.playlist_settings = {}
+                st.session_state.pop("replacement_context", None)
+                st.session_state.pop("replaced_track_ids", None)
                 st.session_state.profile_source = "Selected tracks"
                 st.rerun()
         attempt = st.session_state.get("spotify_login")

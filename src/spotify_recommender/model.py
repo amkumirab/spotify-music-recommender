@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping, Sequence
 
 import numpy as np
@@ -10,6 +11,8 @@ from scipy import sparse
 from sklearn.metrics.pairwise import cosine_similarity
 from sklearn.neighbors import NearestNeighbors
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
+
+from spotify_recommender.discovery import recording_key
 
 AUDIO_FEATURES = [
     "danceability",
@@ -112,12 +115,16 @@ class ContentBasedRecommender:
         excluded_track_ids: Sequence[str] = (),
         minimum_release_year: int | None = None,
         feedback: Mapping[str, int] | None = None,
+        retained_track_ids: Sequence[str] = (),
+        replaced_track_ids: Sequence[str] = (),
     ) -> pd.DataFrame:
         """Recommend from a combined profile of one or more seed tracks.
 
         Candidate relevance is calculated against the mean seed vector. Maximum
         Marginal Relevance (MMR) then balances that relevance with result diversity.
         Explicit local ratings optionally adjust ranking without changing seed similarity.
+        For playlist edits, retained tracks count toward diversity and artist limits,
+        and neither retained nor replaced recordings can be suggested again.
         """
         if self.tracks is None or self.matrix is None:
             raise RuntimeError("Call fit() before recommend()")
@@ -167,6 +174,22 @@ class ContentBasedRecommender:
                 raise ValueError(f"Invalid range for {feature}: {bounds}")
             eligible &= self.tracks[feature].between(low, high)
         eligible_positions = np.flatnonzero(eligible.to_numpy())
+        retained = [
+            self._track_positions[track_id]
+            for track_id in dict.fromkeys(retained_track_ids)
+            if track_id in self._track_positions
+        ]
+        artist_counts = Counter(
+            self._primary_artist(artist) for artist in self.tracks["artists"].iloc[retained]
+        )
+        if retained_track_ids or replaced_track_ids:
+            eligible_positions = self._filter_replacements(
+                self.tracks,
+                eligible_positions,
+                [*retained_track_ids, *replaced_track_ids],
+                artist_counts,
+                max_tracks_per_artist,
+            )
         eligible_vectors = self.matrix[eligible_positions]
         similarities = (
             cosine_similarity(profile, eligible_vectors).ravel()
@@ -194,6 +217,8 @@ class ContentBasedRecommender:
             n_recommendations=n_recommendations,
             diversity=diversity,
             max_tracks_per_artist=max_tracks_per_artist,
+            retained=retained,
+            artist_counts=artist_counts,
         )
         candidates["similarity"] = candidates["similarity"].clip(0, 1)
         candidates["reason"] = [
@@ -211,6 +236,37 @@ class ContentBasedRecommender:
             "reason",
         ]
         return candidates[columns].reset_index(drop=True)
+
+    def _filter_replacements(
+        self,
+        tracks: pd.DataFrame,
+        eligible: np.ndarray,
+        used_track_ids: Sequence[str],
+        artist_counts: Counter[str],
+        max_tracks_per_artist: int | None,
+    ) -> np.ndarray:
+        used = set(used_track_ids)
+        used_positions = [
+            self._track_positions[track_id]
+            for track_id in used
+            if track_id in self._track_positions
+        ]
+        recording_columns = ["track_name", "artists"]
+        blocked_recordings = {
+            recording_key(row.track_name, row.artists)
+            for row in tracks.iloc[used_positions][recording_columns].itertuples(index=False)
+        }
+        allowed = [
+            row.track_id not in used
+            and (
+                max_tracks_per_artist is None
+                or artist_counts[self._primary_artist(row.artists)] < max_tracks_per_artist
+            )
+            and recording_key(row.track_name, row.artists) not in blocked_recordings
+            for row in tracks.iloc[eligible][["track_id", *recording_columns]]
+            .itertuples(index=False)
+        ]
+        return eligible[np.asarray(allowed, dtype=bool)]
 
     def _feedback_adjustment(
         self,
@@ -238,6 +294,8 @@ class ContentBasedRecommender:
         n_recommendations: int,
         diversity: float,
         max_tracks_per_artist: int | None,
+        retained: Sequence[int],
+        artist_counts: Counter[str],
     ) -> pd.DataFrame:
         """Select candidates with Maximum Marginal Relevance and an artist cap."""
         if candidates.empty or self.matrix is None:
@@ -245,8 +303,13 @@ class ContentBasedRecommender:
 
         positions = candidates["_matrix_position"].astype(int).to_list()
         pairwise_similarity = cosine_similarity(self.matrix[positions])
+        retained_similarity = (
+            cosine_similarity(self.matrix[positions], self.matrix[list(retained)])
+            .max(axis=1)
+            .clip(0, 1)
+            if retained else np.zeros(len(positions))
+        )
         selected: list[int] = []
-        artist_counts: dict[str, int] = {}
 
         while len(selected) < min(n_recommendations, len(candidates)):
             eligible: list[int] = []
@@ -267,12 +330,13 @@ class ContentBasedRecommender:
 
             def mmr_score(index: int) -> float:
                 relevance = float(candidates.iloc[index]["score"])
-                redundancy = (
-                    max(float(pairwise_similarity[index, chosen]) for chosen in selected)
-                    if selected
-                    else 0.0
+                redundancy = max(
+                    (float(pairwise_similarity[index, chosen]) for chosen in selected),
+                    default=0.0,
                 )
-                return (1 - diversity) * relevance - diversity * max(0.0, redundancy)
+                return (1 - diversity) * relevance - diversity * max(
+                    retained_similarity[index], redundancy
+                )
 
             best = max(eligible, key=mmr_score)
             selected.append(best)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Callable
 from html import escape
 
 import pandas as pd
@@ -63,6 +64,7 @@ def render_playlist(
     settings: dict,
     library: PlaylistLibrary | None,
     feedback: dict[str, int],
+    recommend_replacement: Callable[..., pd.DataFrame] | None = None,
 ) -> None:
     playlist = st.session_state.playlist
     if playlist is None:
@@ -101,7 +103,10 @@ def render_playlist(
         )
     songs_tab, analysis_tab = st.tabs(["Tracks", "Sound profile"])
     with songs_tab:
+        if recommend_replacement is None:
+            st.caption("Build a new playlist in this session to replace tracks.")
         for rank, (_, row) in enumerate(playlist.iterrows(), start=1):
+            track_id = str(row["track_id"])
             with st.container(border=True):
                 st.markdown(f"**{rank}. {escape(str(row['track_name']))}**", unsafe_allow_html=True)
                 st.text(f"{row['artists']} · {row['track_genre']}")
@@ -114,7 +119,8 @@ def render_playlist(
                     year = metadata.iloc[0]["release_year"]
                     if pd.notna(year):
                         st.caption(f"Released {int(year)}")
-                link_column, hide_column = st.columns([2, 1])
+                actions = st.columns([2, 1, 1] if recommend_replacement is not None else [2, 1])
+                link_column, hide_column = actions[:2]
                 link_column.link_button(
                     "Open in Spotify", f"https://open.spotify.com/track/{row['track_id']}"
                 )
@@ -124,8 +130,29 @@ def render_playlist(
                         playlist["track_id"].ne(row["track_id"])
                     ].reset_index(drop=True)
                     st.rerun()
+                if recommend_replacement is not None and actions[2].button(
+                    "Replace track",
+                    key=f"replace-{track_id}",
+                    help="Swap only this track using the playlist's original settings.",
+                ):
+                    replaced = [*st.session_state.replaced_track_ids, track_id]
+                    with st.spinner("Finding a replacement..."):
+                        replacement = recommend_replacement(
+                            retained_track_ids=playlist.loc[
+                                playlist["track_id"].ne(track_id), "track_id"
+                            ].tolist(),
+                            replaced_track_ids=replaced,
+                        )
+                    if replacement.empty:
+                        st.warning("No replacement matches this playlist. The track was kept.")
+                    else:
+                        st.session_state.playlist = pd.concat(
+                            [playlist.iloc[: rank - 1], replacement, playlist.iloc[rank:]],
+                            ignore_index=True,
+                        )
+                        st.session_state.replaced_track_ids = replaced
+                        st.rerun()
                 if library is not None and not metadata.empty:
-                    track_id = str(row["track_id"])
                     if track_id in feedback:
                         st.caption(f"Rated: {FEEDBACK_LABELS[feedback[track_id]]}")
                         if st.button("Undo rating", key=f"feedback-undo-{track_id}"):
@@ -208,6 +235,8 @@ def render_library(library: PlaylistLibrary) -> None:
                 snapshot = library.load(selected)
                 st.session_state.playlist = snapshot["tracks"]
                 st.session_state.playlist_settings = snapshot["settings"]
+                st.session_state.pop("replacement_context", None)
+                st.session_state.pop("replaced_track_ids", None)
                 st.rerun()
             st.caption(
                 "Local snapshots only. This does not create a playlist in your Spotify account."

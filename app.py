@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from functools import partial
 from hashlib import sha256
 from pathlib import Path
 
@@ -174,24 +175,44 @@ if active_feedback:
     settings["feedback_revision"] = sha256(feedback_bytes).hexdigest()
 with results_column:
     st.subheader("Your playlist")
+    excluded_ids = [*st.session_state.excluded_track_ids, *report.get("excluded_ids", [])]
+    catalog_version = (str(path), revision)
     if recommend:
+        ranking_options = {
+            "popularity_bias": popularity_bias,
+            "same_genre_only": same_genre,
+            "diversity": diversity,
+            "max_tracks_per_artist": max_tracks_per_artist,
+            "audio_ranges": audio_ranges,
+            "minimum_release_year": minimum_year,
+            "feedback": active_feedback,
+        }
         st.session_state.playlist = model.recommend_from_tracks(
             active_seeds,
             n_recommendations=count,
-            popularity_bias=popularity_bias,
-            same_genre_only=same_genre,
-            diversity=diversity,
-            max_tracks_per_artist=max_tracks_per_artist,
-            audio_ranges=audio_ranges,
-            excluded_track_ids=[
-                *st.session_state.excluded_track_ids,
-                *report.get("excluded_ids", []),
-            ],
-            minimum_release_year=minimum_year,
-            feedback=active_feedback,
+            excluded_track_ids=excluded_ids,
+            **ranking_options,
         )
         st.session_state.playlist_settings = settings
-    render_playlist(tracks, settings, library, feedback)
+        st.session_state.replacement_context = {
+            "catalog": catalog_version,
+            "seeds": list(active_seeds),
+            "options": ranking_options,
+            "excluded_ids": excluded_ids,
+        }
+        st.session_state.replaced_track_ids = []
+
+    replacement_context = st.session_state.get("replacement_context")
+    recommend_replacement = None
+    if replacement_context and replacement_context["catalog"] == catalog_version:
+        recommend_replacement = partial(
+            model.recommend_from_tracks,
+            replacement_context["seeds"],
+            n_recommendations=1,
+            excluded_track_ids=[*replacement_context["excluded_ids"], *excluded_ids],
+            **replacement_context["options"],
+        )
+    render_playlist(tracks, settings, library, feedback, recommend_replacement)
     render_spotify_export()
     if library is None:
         st.warning("Local storage is unavailable. You can still build and download playlists.")

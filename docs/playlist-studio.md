@@ -27,6 +27,19 @@ and [private Spotify export](spotify-export.md). Local snapshots do not write to
 - Saved playlists can be reopened and exported without regenerating recommendations.
 - Audio comparisons use the dataset's normalized 0–1 features; tempo stays in BPM.
 
+### Replace a track
+
+Replace one track in a playlist generated in the current session without changing
+the length, order, or other tracks. Replacement uses the original seeds, ranking
+settings, and feedback, plus current hidden tracks and imported-like exclusions.
+Do not repeat a track or its known recording, exceed the artist cap, or relax any
+filter. If there is no eligible replacement, leave the playlist untouched.
+
+Replacement history applies only to this draft. A new build starts a fresh draft,
+and reopening a local snapshot does not restore the original ranking context.
+Changes affect the draft and its next export; no local rating or Spotify playlist
+is changed by the replacement itself.
+
 ## Implementation and verification
 
 Model logic lives in `src/spotify_recommender/model.py`, storage in `library.py`,
