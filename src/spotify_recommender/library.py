@@ -1,17 +1,21 @@
-"""Local, single-user playlist snapshots backed by SQLite."""
+"""Local playlist snapshots, ratings, and recent suggestions backed by SQLite."""
 
 from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Sequence
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
 import pandas as pd
 
 from spotify_recommender.export import REQUIRED_COLUMNS
+
+RECENT_SUGGESTION_DAYS = 7
+_SUGGESTION_WINDOW_SECONDS = timedelta(days=RECENT_SUGGESTION_DAYS).total_seconds()
 
 
 class PlaylistLibrary:
@@ -28,6 +32,38 @@ class PlaylistLibrary:
                 "CREATE TABLE IF NOT EXISTS track_feedback ("
                 "track_id TEXT NOT NULL PRIMARY KEY, "
                 "rating INTEGER NOT NULL CHECK (rating IN (-1, 1)))"
+            )
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS suggestion_history ("
+                "track_id TEXT NOT NULL PRIMARY KEY, suggested_at REAL NOT NULL)"
+            )
+
+    def recent_suggestion_ids(self, *, now: datetime | None = None) -> list[str]:
+        """Return track IDs seen less than seven days before the given time."""
+        latest = (now or datetime.now(timezone.utc)).timestamp()
+        with closing(sqlite3.connect(self.path)) as connection:
+            rows = connection.execute(
+                "SELECT track_id FROM suggestion_history WHERE suggested_at > ? "
+                "AND suggested_at <= ? ORDER BY track_id",
+                (latest - _SUGGESTION_WINDOW_SECONDS, latest),
+            )
+            return [track_id for (track_id,) in rows]
+
+    def record_suggestions(self, track_ids: Sequence[str], *, now: datetime | None = None) -> None:
+        """Keep the latest suggestion time per track and discard expired rows."""
+        if not track_ids:
+            return
+        latest = (now or datetime.now(timezone.utc)).timestamp()
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute(
+                "DELETE FROM suggestion_history WHERE suggested_at <= ?",
+                (latest - _SUGGESTION_WINDOW_SECONDS,),
+            )
+            connection.executemany(
+                "INSERT INTO suggestion_history (track_id, suggested_at) VALUES (?, ?) "
+                "ON CONFLICT(track_id) DO UPDATE SET suggested_at = "
+                "MAX(suggestion_history.suggested_at, excluded.suggested_at)",
+                ((track_id, latest) for track_id in dict.fromkeys(track_ids)),
             )
 
     def list_feedback(self) -> dict[str, int]:

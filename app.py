@@ -12,7 +12,7 @@ import streamlit as st
 
 from spotify_recommender.account_ui import render_account
 from spotify_recommender.data import load_tracks
-from spotify_recommender.library import PlaylistLibrary
+from spotify_recommender.library import RECENT_SUGGESTION_DAYS, PlaylistLibrary
 from spotify_recommender.model import ContentBasedRecommender
 from spotify_recommender.profile_ui import render_manual_profile
 from spotify_recommender.spotify_export_ui import render_spotify_export
@@ -145,6 +145,15 @@ with controls:
             st.session_state.excluded_track_ids = []
             st.rerun()
     use_feedback = render_feedback_controls(tracks, library, feedback)
+    skip_recent = st.checkbox(
+        "Skip recently suggested tracks",
+        key="skip_recent_suggestions",
+        disabled=library is None,
+        help=(
+            f"Skip tracks suggested in the past {RECENT_SUGGESTION_DAYS} days. Only new "
+            "builds with this option on are recorded, on this device."
+        ),
+    ) and library is not None
     active_seeds = (
         report.get("seed_ids", [])
         if source == "My imported likes"
@@ -170,6 +179,8 @@ settings = {
     "audio_ranges": {key: list(value) for key, value in audio_ranges.items()},
 }
 active_feedback = feedback if use_feedback else {}
+if skip_recent:
+    settings["skip_recent_suggestions"] = True
 if active_feedback:
     feedback_bytes = repr(sorted(active_feedback.items())).encode()
     settings["feedback_revision"] = sha256(feedback_bytes).hexdigest()
@@ -177,6 +188,12 @@ with results_column:
     st.subheader("Your playlist")
     excluded_ids = [*st.session_state.excluded_track_ids, *report.get("excluded_ids", [])]
     catalog_version = (str(path), revision)
+    if recommend and skip_recent and library is not None:
+        try:
+            excluded_ids.extend(library.recent_suggestion_ids())
+        except (sqlite3.Error, OSError):
+            st.error("Could not read recent suggestions. Try again or turn off the option.")
+            recommend = False
     if recommend:
         ranking_options = {
             "popularity_bias": popularity_bias,
@@ -187,12 +204,24 @@ with results_column:
             "minimum_release_year": minimum_year,
             "feedback": active_feedback,
         }
-        st.session_state.playlist = model.recommend_from_tracks(
+        playlist = model.recommend_from_tracks(
             active_seeds,
             n_recommendations=count,
             excluded_track_ids=excluded_ids,
             **ranking_options,
         )
+        if skip_recent and library is not None:
+            if len(playlist) < count:
+                st.info(
+                    f"Found {len(playlist)} of {count} tracks while skipping recent suggestions. "
+                    "Widen your filters or turn off the option to allow repeats."
+                )
+            if not playlist.empty:
+                try:
+                    library.record_suggestions(playlist["track_id"].tolist())
+                except (sqlite3.Error, OSError):
+                    st.warning("This playlist was built, but its suggestion history was not saved.")
+        st.session_state.playlist = playlist
         st.session_state.playlist_settings = settings
         st.session_state.replacement_context = {
             "catalog": catalog_version,

@@ -12,6 +12,7 @@ isolating each user's data.
 | Spotify export outcomes and playlist IDs | Connection memory | No |
 | Explicitly saved recommendation snapshots | `data/local/library.db` | No |
 | Explicit track feedback (track ID and rating direction) | `data/local/library.db` | No |
+| Opt-in suggestion history (track ID and last suggestion time) | `data/local/library.db` | No |
 | Personal screenshots from local testing | `data/local/` | No |
 | Public demo screenshots | `docs/images/` | Yes |
 | Attributed public catalog sample and manifest | `data/sample/`, `data/catalog_manifest.json` | Yes |
@@ -25,6 +26,13 @@ Recommendation feedback also stays on the device across disconnects and
 restarts. It is shared by sessions using the same local database, not linked to
 a Spotify account. Ratings are never sent to Spotify. Disable their use or
 remove individual ratings in **Recommendation feedback**.
+
+**Skip recently suggested tracks** is off at the start of each session. Turning
+it on records only the tracks returned by new builds. The app does not track
+clicks, listening activity, or Spotify account information for this history.
+The same local database supplies history across sessions. Entries stop affecting
+results after seven days and are pruned during the next recorded build. Turning
+the option off stops new recording and stops using existing history.
 
 The default permission only reads Liked Songs. Enabling private playlist saving
 adds `playlist-modify-private`. After you review and confirm an export, Spotify

@@ -40,6 +40,15 @@ and reopening a local snapshot does not restore the original ranking context.
 Changes affect the draft and its next export; no local rating or Spotify playlist
 is changed by the replacement itself.
 
+### Skip recent suggestions
+
+When enabled, a new build excludes track IDs suggested by this app in the last
+seven days. Only results from successful builds with the option enabled are
+recorded. Store one timestamp per track in the local library, not listening
+activity or account details. A new session starts with the option off but can
+reuse unexpired history. Short or empty results keep all active filters and
+explain how to allow repeats. Replacements keep the exclusions from the build.
+
 ## Implementation and verification
 
 Model logic lives in `src/spotify_recommender/model.py`, storage in `library.py`,

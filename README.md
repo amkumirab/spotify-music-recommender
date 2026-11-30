@@ -176,6 +176,16 @@ saved playlists are shared by users of the same running installation. A hosted
 multi-user deployment needs authentication and isolated user storage first.
 Saving locally does not create playlists in a Spotify account.
 
+### Avoid repeated suggestions
+
+To avoid repeats across sessions, enable **Skip recently suggested tracks**
+before building. With the option on, the app remembers the returned track IDs
+locally and skips them on future builds for seven days. Enable it again in a new
+session to use that history. The app does not use Spotify listening history.
+
+If fewer tracks qualify, the app shows how many it found without relaxing the
+filters. Turn the option off to allow repeats and stop recording new suggestions.
+
 ### Personalize the next playlist
 
 Choose **More Like This** or **Less Like This** on a recommended track. The
